@@ -1,6 +1,6 @@
 name: Hmm.verse weekly stats (read-only)
 
-# Every Monday and Thursday (and on demand) reads Hmm.verse's Instagram numbers per reel (views, reach, shares, saves, average watch
+# Every day at 09:03 IST (and on demand) reads Hmm.verse's Instagram numbers per reel (views, reach, shares, saves, average watch
 # time, follows; needs instagram_manage_insights on HMMVERSE_ACCESS_TOKEN) and saves them PRIVATELY into reel-engine
 # (science/stats/hmmverse_latest.md + a dated line per reel in science/stats/hmmverse_history.jsonl), where the reel runs
 # use them to pick topics and hooks. Since 23 Nov 2026 also YouTube (science/stats/hmmverse_youtube.md + _yt_history.jsonl)
@@ -8,7 +8,7 @@ name: Hmm.verse weekly stats (read-only)
 # platform doesn't stop the others from being saved. Never posts anything. The numbers are not printed in this public log (QUIET=1).
 on:
   schedule:
-    - cron: "33 3 * * 1,4"
+    - cron: "33 3 * * *"
   workflow_dispatch:
     inputs:
       posts:

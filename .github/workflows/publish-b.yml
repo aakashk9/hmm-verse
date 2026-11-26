@@ -150,6 +150,29 @@ jobs:
           if [ $rc -eq 0 ]; then echo "result: ok"; else echo "result: failed (exit $rc) - details in publish_log.txt in the private repo"; fi
           exit $rc
 
+      # YouTube Shorts copy (owner, 26 Nov 2026). Off until the B_YT_* secrets exist and the variable B_YT_AUTOPUBLISH is "on".
+      # Runs only after the Instagram step succeeded; yt_published.json stops double uploads. Quiet log, like Instagram.
+      - name: Upload to YouTube Shorts
+        if: steps.pub.outcome == 'success' && steps.pick.outputs.folders != ''
+        env:
+          YT_CLIENT_ID: ${{ secrets.B_YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.B_YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.B_YT_REFRESH_TOKEN }}
+          YT_AUTOPUBLISH: ${{ vars.B_YT_AUTOPUBLISH }}
+          YT_PRIVACY: ${{ vars.B_YT_PRIVACY || 'public' }}
+          YT_LANG: hi
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        shell: bash
+        run: |
+          if [ "$YT_AUTOPUBLISH" != "on" ] || [ -z "$YT_REFRESH_TOKEN" ]; then echo "YouTube copy is off."; exit 0; fi
+          [ -f tools/feed_b.env ] && set -a && . tools/feed_b.env && set +a
+          export YT_FIRST_COMMENT="${YT_FIRST_COMMENT:-$IG_FIRST_COMMENT}"
+          f=$(echo ${{ steps.pick.outputs.folders }} | awk '{print $1}'); f="${f#*=}"
+          echo "=== $(date -u +%FT%TZ) youtube" >> "$f/publish_log.txt"
+          python3 tools/yt_publish.py "$f" >> "$f/publish_log.txt" 2>&1; rc=$?
+          if [ $rc -eq 0 ]; then echo "youtube: ok"; else echo "youtube: failed (exit $rc) - details in publish_log.txt in the private repo"; fi
+          exit 0
+
       - name: Record the result in the private repo
         if: always() && steps.pick.outputs.folders != ''
         run: |
@@ -157,7 +180,7 @@ jobs:
           git config user.email "noreply@github.com"
           for f in ${{ steps.pick.outputs.folders }}; do
             f="${f#*=}"
-            for j in published.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
+            for j in published.json yt_published.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
           done
           if ! git diff --cached --quiet; then
             git commit -q -m "Record publish [skip ci]"

@@ -1,0 +1,146 @@
+name: All pages stats (read-only)
+
+# Every day at 09:43 IST (and on demand) reads Instagram numbers for ALL four pages with the tokens this repo already
+# holds: curious.janta (B_*), Khagol Chronicles (C_*), Roots & Reasons (D_*) and Hmm.verse (HMMVERSE_*).
+# Per reel: views, reach, likes, comments, saves, shares, reposts, follows, profile visits, skip rate
+# (reels_skip_rate), average and total watch time. Needs instagram_manage_insights on each token; a page whose token
+# lacks it is reported as "insights refused" and the others still run. Never posts anything.
+# Results are saved PRIVATELY, the same files into all three private repos:
+#   reel-engine/stats/pages/, roots-and-reasons/content/stats/, khagol-chronicles/stats/
+#   -> ALL_PAGES.md (one line per page) + <page>_latest.md / _latest.json / _history.jsonl
+# This log is public, so it shows only counts and ok/failed, never the numbers.
+on:
+  schedule:
+    - cron: "13 4 * * *"
+  workflow_dispatch:
+    inputs:
+      posts:
+        description: "How many latest posts per page"
+        default: "40"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: all-pages-stats
+  cancel-in-progress: false
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IG_API_VERSION: ${{ vars.IG_API_VERSION || 'v23.0' }}
+      N: ${{ inputs.posts || '40' }}
+      WORK: ${{ github.workspace }}/_stats
+    steps:
+      - name: Check token
+        id: gate
+        env:
+          HAS_TOKEN: ${{ secrets.REEL_ENGINE_TOKEN != '' }}
+        run: echo "go=$([ "$HAS_TOKEN" = "true" ] && echo 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go
+        with:
+          sparse-checkout: .github/scripts
+          path: self
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go
+        with:
+          repository: aakashk9/reel-engine
+          token: ${{ secrets.REEL_ENGINE_TOKEN }}
+          path: reel-engine
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: stats/pages
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go
+        with:
+          repository: aakashk9/roots-and-reasons
+          token: ${{ secrets.REEL_ENGINE_TOKEN }}
+          path: roots-and-reasons
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: content/stats
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go
+        with:
+          repository: aakashk9/khagol-chronicles
+          token: ${{ secrets.REEL_ENGINE_TOKEN }}
+          path: khagol-chronicles
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: stats
+
+      - name: Carry over history
+        if: steps.gate.outputs.go
+        run: |
+          mkdir -p "$WORK"
+          cp reel-engine/stats/pages/*_history.jsonl "$WORK"/ 2>/dev/null || true
+          echo "ready"
+
+      - name: curious.janta
+        if: steps.gate.outputs.go
+        env:
+          PAGE: curious_janta
+          IG_ACCESS_TOKEN: "${{ secrets.B_ACCESS_TOKEN }}"
+          IG_USER_ID: "${{ secrets.B_USER_ID }}"
+          OUT_DIR: "${{ github.workspace }}/_stats"
+        run: |
+          python3 self/.github/scripts/page_stats.py || echo "curious_janta - failed"
+
+      - name: Khagol Chronicles
+        if: steps.gate.outputs.go
+        env:
+          PAGE: khagol
+          IG_ACCESS_TOKEN: "${{ secrets.C_ACCESS_TOKEN }}"
+          IG_USER_ID: "${{ secrets.C_USER_ID }}"
+          OUT_DIR: "${{ github.workspace }}/_stats"
+        run: |
+          python3 self/.github/scripts/page_stats.py || echo "khagol - failed"
+
+      - name: Roots & Reasons
+        if: steps.gate.outputs.go
+        env:
+          PAGE: roots_and_reasons
+          IG_ACCESS_TOKEN: "${{ secrets.D_ACCESS_TOKEN }}"
+          IG_USER_ID: "${{ secrets.D_USER_ID }}"
+          OUT_DIR: "${{ github.workspace }}/_stats"
+        run: |
+          python3 self/.github/scripts/page_stats.py || echo "roots_and_reasons - failed"
+
+      - name: Hmm.verse
+        if: steps.gate.outputs.go
+        env:
+          PAGE: hmmverse
+          IG_ACCESS_TOKEN: "${{ secrets.HMMVERSE_ACCESS_TOKEN }}"
+          IG_USER_ID: "${{ secrets.HMMVERSE_USER_ID }}"
+          OUT_DIR: "${{ github.workspace }}/_stats"
+        run: |
+          python3 self/.github/scripts/page_stats.py || echo "hmmverse - failed"
+
+      - name: Summary
+        if: steps.gate.outputs.go
+        run: python3 self/.github/scripts/all_pages_summary.py "$WORK" "$WORK/ALL_PAGES.md"
+
+      - name: Save into the private repos
+        if: steps.gate.outputs.go
+        run: |
+          save() {  # repo dir, folder inside it
+            mkdir -p "$1/$2"; cp "$WORK"/* "$1/$2"/
+            cd "$1"
+            git config user.name "all-pages stats"; git config user.email "noreply@github.com"
+            git add -f "$2"
+            if ! git diff --cached --quiet; then
+              git commit -q -m "All pages stats [skip ci]"
+              for i in 1 2 3; do git pull -q --rebase origin HEAD && git push -q origin HEAD && break; sleep 5; done
+            fi
+            cd - >/dev/null; echo "saved to $1"
+          }
+          save reel-engine stats/pages
+          save roots-and-reasons content/stats
+          save khagol-chronicles stats

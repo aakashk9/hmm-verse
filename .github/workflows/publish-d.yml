@@ -176,14 +176,14 @@ jobs:
           exit $rc
 
       # Facebook Page + YouTube Shorts copies (owner, 16 Dec 2026). Both are OFF until their secrets exist and their
-      # variable is "on": D_FB_AUTOPUBLISH with D_FB_PAGE_ID (+ optional D_FB_ACCESS_TOKEN, a token that may post to
-      # the Page; without it D_ACCESS_TOKEN is tried), D_YT_AUTOPUBLISH with D_YT_CLIENT_ID, D_YT_CLIENT_SECRET,
-      # D_YT_REFRESH_TOKEN (optional D_YT_PRIVACY). They run only after the Instagram step succeeded, never for
+      # variable is "on": D_FB_AUTOPUBLISH with D_FB_PAGE_ID (the Page is posted to with D_ACCESS_TOKEN, which must
+      # carry the Page permissions), D_YT_AUTOPUBLISH with D_YT_CLIENT_ID, D_YT_CLIENT_SECRET, D_YT_REFRESH_TOKEN
+      # (optional D_YT_PRIVACY). They run only after the Instagram step succeeded, never for
       # --comment= / --story= runs, and never fail the run; fb_published.json / yt_published.json stop double posts.
       - name: Post to the Facebook Page
         if: steps.pub.outcome == 'success' && steps.pick.outputs.folders != ''
         env:
-          FB_ACCESS_TOKEN: ${{ secrets.D_FB_ACCESS_TOKEN || secrets.D_ACCESS_TOKEN }}
+          FB_ACCESS_TOKEN: ${{ secrets.D_ACCESS_TOKEN }}
           FB_PAGE_ID: ${{ secrets.D_FB_PAGE_ID }}
           FB_AUTOPUBLISH: ${{ vars.D_FB_AUTOPUBLISH }}
           IG_API_VERSION: ${{ vars.IG_API_VERSION || 'v23.0' }}

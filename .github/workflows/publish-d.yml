@@ -5,6 +5,8 @@
 # Spacing: oldest pending reel from the last 4 days, one per run, at least D_MIN_GAP_MIN minutes apart (default 120).
 # Secrets: D_ACCESS_TOKEN, D_USER_ID, REEL_ENGINE_TOKEN (needs Contents read/write on SRC and read on reel-engine).
 # Master switch for the timer: repo variable D_AUTOPUBLISH = "on". Manual runs work without it.
+# 16 Dec 2026 (owner): optional Facebook Page and YouTube Shorts copies after the Instagram post (off by default;
+# secrets and switches are listed at those two steps below).
 # Direct trigger (17 Nov 2026): the daily scheduled task sends repository_dispatch "rr-publish" with
 # client_payload {"folder": "posts/renders/<date_slug>"} right after it pushes a gate-passed reel, so it posts at once
 # instead of waiting for the timer. Dispatch runs work without D_AUTOPUBLISH (the owner approved the daily task).
@@ -173,6 +175,55 @@ jobs:
           if [ $rc -eq 0 ]; then echo "result: ok"; else echo "result: failed (exit $rc) - details in publish_log.txt in the private repo"; fi
           exit $rc
 
+      # Facebook Page + YouTube Shorts copies (owner, 16 Dec 2026). Both are OFF until their secrets exist and their
+      # variable is "on": D_FB_AUTOPUBLISH with D_FB_PAGE_ID (+ optional D_FB_ACCESS_TOKEN, a token that may post to
+      # the Page; without it D_ACCESS_TOKEN is tried), D_YT_AUTOPUBLISH with D_YT_CLIENT_ID, D_YT_CLIENT_SECRET,
+      # D_YT_REFRESH_TOKEN (optional D_YT_PRIVACY). They run only after the Instagram step succeeded, never for
+      # --comment= / --story= runs, and never fail the run; fb_published.json / yt_published.json stop double posts.
+      - name: Post to the Facebook Page
+        if: steps.pub.outcome == 'success' && steps.pick.outputs.folders != ''
+        env:
+          FB_ACCESS_TOKEN: ${{ secrets.D_FB_ACCESS_TOKEN || secrets.D_ACCESS_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.D_FB_PAGE_ID }}
+          FB_AUTOPUBLISH: ${{ vars.D_FB_AUTOPUBLISH }}
+          IG_API_VERSION: ${{ vars.IG_API_VERSION || 'v23.0' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          PYTHONUNBUFFERED: "1"
+        shell: bash
+        run: |
+          if [ "$FB_AUTOPUBLISH" != "on" ] || [ -z "$FB_PAGE_ID" ]; then echo "Facebook copy is off."; exit 0; fi
+          f=$(echo ${{ steps.pick.outputs.folders }} | awk '{print $1}')
+          case "$f" in --*) echo "Not a reel run - no Facebook copy."; exit 0;; esac
+          f="${f%@*}"
+          echo "=== $(date -u +%FT%TZ) facebook" >> "$f/publish_log.txt"
+          python3 "$RUNNER_TEMP/engine/tools/fb_publish.py" "$f" >> "$f/publish_log.txt" 2>&1; rc=$?
+          if [ $rc -eq 0 ]; then echo "facebook: ok"; else echo "facebook: failed (exit $rc) - details in publish_log.txt in the private repo"; fi
+          exit 0
+
+      - name: Upload to YouTube Shorts
+        if: steps.pub.outcome == 'success' && steps.pick.outputs.folders != ''
+        env:
+          YT_CLIENT_ID: ${{ secrets.D_YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.D_YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.D_YT_REFRESH_TOKEN }}
+          YT_AUTOPUBLISH: ${{ vars.D_YT_AUTOPUBLISH }}
+          YT_PRIVACY: ${{ vars.D_YT_PRIVACY || 'public' }}
+          YT_LANG: hi
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          PYTHONUNBUFFERED: "1"
+        shell: bash
+        run: |
+          if [ "$YT_AUTOPUBLISH" != "on" ] || [ -z "$YT_REFRESH_TOKEN" ]; then echo "YouTube copy is off."; exit 0; fi
+          [ -f tools/feed_d.env ] && set -a && . tools/feed_d.env && set +a
+          export YT_FIRST_COMMENT="${YT_FIRST_COMMENT:-$IG_FIRST_COMMENT}"
+          f=$(echo ${{ steps.pick.outputs.folders }} | awk '{print $1}')
+          case "$f" in --*) echo "Not a reel run - no YouTube copy."; exit 0;; esac
+          f="${f%@*}"
+          echo "=== $(date -u +%FT%TZ) youtube" >> "$f/publish_log.txt"
+          python3 "$RUNNER_TEMP/engine/tools/yt_publish.py" "$f" >> "$f/publish_log.txt" 2>&1; rc=$?
+          if [ $rc -eq 0 ]; then echo "youtube: ok"; else echo "youtube: failed (exit $rc) - details in publish_log.txt in the private repo"; fi
+          exit 0
+
       - name: Record the result in the private repo
         if: always() && steps.pick.outputs.folders != ''
         run: |
@@ -180,7 +231,7 @@ jobs:
           git config user.email "noreply@github.com"
           for f in ${{ steps.pick.outputs.folders }}; do
             f="${f#*=}"; f="${f%@*}"
-            for j in published.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
+            for j in published.json fb_published.json yt_published.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
           done
           if ! git diff --cached --quiet; then
             git commit -q -m "Record publish [skip ci]"

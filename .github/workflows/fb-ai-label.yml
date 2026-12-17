@@ -47,6 +47,6 @@ jobs:
           if [ "$TARGET" = "all" ]; then arg="--label-ai-all"
           elif [[ "$TARGET" =~ ^[0-9]{5,25}$ ]]; then arg="--label-ai=$TARGET"
           else echo "target must be all or a numeric video id"; exit 1; fi
-          python3 "$RUNNER_TEMP/engine/tools/fb_publish.py" "$arg" > out.txt 2>&1; rc=$?
+          rc=0; python3 "$RUNNER_TEMP/engine/tools/fb_publish.py" "$arg" > out.txt 2>&1 || rc=$?
           grep -v "^Facebook Page '" out.txt | sed -E 's/(access_token=)[^& ]+/\1***/g'
           exit $rc

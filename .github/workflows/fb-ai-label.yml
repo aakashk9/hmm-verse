@@ -1,0 +1,52 @@
+# Facebook AI-info label for reels that are already on a Page (owner, 17 Dec 2026: "update the ai flag on all posts
+# across all fb pages"). Until 17 Dec the publishers sent an ignored parameter, so older Facebook reels carry no label.
+# Graph API v27.0 lets a published post be edited with is_ai_generated=true; tools/fb_publish.py --label-ai does that.
+# Trigger: repository_dispatch "fb-ai-label" with client_payload {"page": "d|hmmverse|khagol", "target": "<video_id>|all",
+# "dry_run": "1"}. Quiet public log: video ids and counts only.
+name: Facebook AI label (existing reels)
+on:
+  repository_dispatch:
+    types: [fb-ai-label]
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Get the Facebook tool
+        env:
+          ENGINE_TOKEN: ${{ secrets.REEL_ENGINE_TOKEN }}
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse "https://x-access-token:${ENGINE_TOKEN}@github.com/aakashk9/reel-engine.git" "$RUNNER_TEMP/engine"
+          git -C "$RUNNER_TEMP/engine" sparse-checkout set tools
+
+      - name: Label
+        env:
+          PAGE: ${{ github.event.client_payload.page }}
+          TARGET: ${{ github.event.client_payload.target }}
+          DRY_RUN: ${{ github.event.client_payload.dry_run }}
+          D_TOKEN: ${{ secrets.D_ACCESS_TOKEN }}
+          D_PAGE: ${{ secrets.D_FB_PAGE_ID }}
+          H_TOKEN: ${{ secrets.HMMVERSE_ACCESS_TOKEN }}
+          H_PAGE: ${{ secrets.HMMVERSE_FB_PAGE_ID }}
+          C_TOKEN: ${{ secrets.C_ACCESS_TOKEN }}
+          C_PAGE: ${{ secrets.C_FB_PAGE_ID }}
+          FB_API_VERSION: ${{ vars.FB_API_VERSION || 'v27.0' }}
+          PYTHONUNBUFFERED: "1"
+        shell: bash
+        run: |
+          case "$PAGE" in
+            d)        export FB_ACCESS_TOKEN="$D_TOKEN" FB_PAGE_ID="$D_PAGE";;
+            hmmverse) export FB_ACCESS_TOKEN="$H_TOKEN" FB_PAGE_ID="$H_PAGE";;
+            khagol)   export FB_ACCESS_TOKEN="$C_TOKEN" FB_PAGE_ID="$C_PAGE";;
+            *) echo "page must be d, hmmverse or khagol"; exit 1;;
+          esac
+          if [ "$TARGET" = "all" ]; then arg="--label-ai-all"
+          elif [[ "$TARGET" =~ ^[0-9]{5,25}$ ]]; then arg="--label-ai=$TARGET"
+          else echo "target must be all or a numeric video id"; exit 1; fi
+          python3 "$RUNNER_TEMP/engine/tools/fb_publish.py" "$arg" > out.txt 2>&1; rc=$?
+          grep -v "^Facebook Page '" out.txt | sed -E 's/(access_token=)[^& ]+/\1***/g'
+          exit $rc

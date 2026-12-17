@@ -79,6 +79,11 @@ jobs:
       YT_CLIENT_SECRET: ${{ secrets.C_YT_CLIENT_SECRET }}
       YT_REFRESH_TOKEN: ${{ secrets.C_YT_REFRESH_TOKEN }}
       YT_PRIVACY: ${{ vars.C_YT_PRIVACY || 'public' }}
+      # 17 Dec 2026 (owner): YouTube uploads go up private and go live at the next 19:30 IST (release.json
+      # "yt_publish_at" wins; set C_YT_PUBLISH_AT_IST to "off" to post at once). Fallback Shorts playlist when
+      # release.json lists none.
+      YT_PUBLISH_AT_IST: ${{ vars.C_YT_PUBLISH_AT_IST != 'off' && (vars.C_YT_PUBLISH_AT_IST || '19:30') || '' }}
+      YT_SHORTS_PLAYLIST: ${{ vars.C_YT_SHORTS_PLAYLIST || 'Khagol - myths in the real sky' }}
       KHAGOL_CHANNEL_URL: ${{ vars.C_CHANNEL_URL || 'https://www.youtube.com/@KhagolChronicles' }}
       KHAGOL_INSTAGRAM_URL: ${{ vars.C_INSTAGRAM_URL }}
       KHAGOL_FACEBOOK_URL: ${{ vars.C_FACEBOOK_URL }}

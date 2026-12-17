@@ -154,6 +154,10 @@ jobs:
           YT_AUTOPUBLISH: ${{ vars.YT_AUTOPUBLISH }}
           YT_PRIVACY: ${{ vars.YT_PRIVACY || 'public' }}
           YT_FIRST_COMMENT: ${{ vars.HMMVERSE_FIRST_COMMENT || 'Follow for daily hmm moments! 🤔' }}
+          # 17 Dec 2026 (owner): series playlist for Shorts (publish.json "yt_playlist" wins). Scheduled publishing
+          # (YT_PUBLISH_AT_IST) stays OFF for Hmm.verse by default: 3 reels a day would all go live at the same slot.
+          YT_SHORTS_PLAYLIST: ${{ vars.HMMVERSE_YT_SHORTS_PLAYLIST || 'Hmm.verse brain tests - can you get 2/2' }}
+          YT_PUBLISH_AT_IST: ${{ vars.HMMVERSE_YT_PUBLISH_AT_IST || '' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         run: |
           if [ "$YT_AUTOPUBLISH" != "on" ]; then echo "YT_AUTOPUBLISH is not 'on' - not uploading to YouTube."; exit 0; fi
@@ -166,10 +170,42 @@ jobs:
           git config user.name "hmm.verse publisher"
           git config user.email "noreply@github.com"
           for f in ${{ steps.pick.outputs.folders }}; do
-            for j in published.json fb_published.json yt_published.json; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
+            for j in published.json fb_published.json yt_published.json yt_failed.json; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
           done
           if ! git diff --cached --quiet; then
             git commit -m "Record Hmm.verse publish [skip ci]"
             for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
           fi
 
+      # 17 Dec 2026 (owner): YouTube catch-up. The YouTube copy used to run only in the same run as the Instagram post,
+      # so a failed upload was never tried again (the folder already had published.json). When this run posted
+      # nothing, retry ONE recent folder that is on Instagram but not on YouTube (max 3 attempts, counted in
+      # yt_failed.json). Picker: tools/yt_catchup.py in reel-engine.
+      - name: YouTube catch-up (retry a failed upload)
+        if: steps.gate.outputs.go && steps.pick.outputs.folders == '' && !inputs.dry_run
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_AUTOPUBLISH: ${{ vars.YT_AUTOPUBLISH }}
+          YT_PRIVACY: ${{ vars.YT_PRIVACY || 'public' }}
+          YT_FIRST_COMMENT: ${{ vars.HMMVERSE_FIRST_COMMENT || 'Follow for daily hmm moments! 🤔' }}
+          YT_SHORTS_PLAYLIST: ${{ vars.HMMVERSE_YT_SHORTS_PLAYLIST || 'Hmm.verse brain tests - can you get 2/2' }}
+          YT_PUBLISH_AT_IST: ${{ vars.HMMVERSE_YT_PUBLISH_AT_IST || '' }}
+          PYTHONUNBUFFERED: "1"
+        shell: bash
+        run: |
+          if [ "$YT_AUTOPUBLISH" != "on" ]; then echo "YouTube is off - no catch-up."; exit 0; fi
+          [ -f tools/yt_catchup.py ] || { echo "tools/yt_catchup.py not in reel-engine yet - no catch-up."; exit 0; }
+          f=$(python3 tools/yt_catchup.py science/renders/hmmverse --days 4 --max-attempts 3)
+          if [ -z "$f" ]; then echo "YouTube catch-up: nothing to retry."; exit 0; fi
+          echo "YouTube catch-up: retrying $f" | tee -a "$GITHUB_STEP_SUMMARY"
+          git sparse-checkout add "$f"
+          python3 tools/yt_publish.py "$f" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; rc=${PIPESTATUS[0]}
+          git config user.name "hmm.verse publisher"; git config user.email "noreply@github.com"
+          for j in yt_published.json yt_failed.json; do git add -A -f -- "$f/$j" 2>/dev/null || true; done
+          if ! git diff --cached --quiet; then
+            git commit -m "Record Hmm.verse YouTube catch-up [skip ci]"
+            for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+          fi
+          exit $rc

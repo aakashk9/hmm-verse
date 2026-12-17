@@ -209,6 +209,10 @@ jobs:
           YT_AUTOPUBLISH: ${{ vars.D_YT_AUTOPUBLISH }}
           YT_PRIVACY: ${{ vars.D_YT_PRIVACY || 'public' }}
           YT_LANG: hi
+          # 17 Dec 2026 (owner): upload private, go live at the next 19:30 IST; series playlist (publish.json
+          # "yt_publish_at" / "yt_playlist" win). Set D_YT_PUBLISH_AT_IST to "off" to post at once.
+          YT_PUBLISH_AT_IST: ${{ vars.D_YT_PUBLISH_AT_IST != 'off' && (vars.D_YT_PUBLISH_AT_IST || '19:30') || '' }}
+          YT_SHORTS_PLAYLIST: ${{ vars.D_YT_SHORTS_PLAYLIST || 'Roots & Reasons - Indian traditions ki asli wajah' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           PYTHONUNBUFFERED: "1"
         shell: bash
@@ -231,10 +235,46 @@ jobs:
           git config user.email "noreply@github.com"
           for f in ${{ steps.pick.outputs.folders }}; do
             f="${f#*=}"; f="${f%@*}"
-            for j in published.json fb_published.json yt_published.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
+            for j in published.json fb_published.json yt_published.json yt_failed.json publish_log.txt; do [ -f "$f/$j" ] && git add -f "$f/$j"; done
           done
           if ! git diff --cached --quiet; then
             git commit -q -m "Record publish [skip ci]"
             for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done
           fi
           echo "recorded"
+
+      # 17 Dec 2026 (owner): YouTube catch-up. The YouTube copy runs only right after the Instagram post, so a failed
+      # upload used to be lost for good. When this run posted nothing, retry ONE recent reel that is on Instagram but
+      # not on YouTube (max 3 attempts, counted in yt_failed.json). Quiet log: details go to publish_log.txt.
+      - name: YouTube catch-up (retry a failed upload)
+        if: steps.gate.outputs.go && steps.pick.outputs.folders == '' && !inputs.dry_run
+        env:
+          YT_CLIENT_ID: ${{ secrets.D_YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.D_YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.D_YT_REFRESH_TOKEN }}
+          YT_AUTOPUBLISH: ${{ vars.D_YT_AUTOPUBLISH }}
+          YT_PRIVACY: ${{ vars.D_YT_PRIVACY || 'public' }}
+          YT_LANG: hi
+          YT_PUBLISH_AT_IST: ${{ vars.D_YT_PUBLISH_AT_IST != 'off' && (vars.D_YT_PUBLISH_AT_IST || '19:30') || '' }}
+          YT_SHORTS_PLAYLIST: ${{ vars.D_YT_SHORTS_PLAYLIST || 'Roots & Reasons - Indian traditions ki asli wajah' }}
+          PYTHONUNBUFFERED: "1"
+        shell: bash
+        run: |
+          if [ "$YT_AUTOPUBLISH" != "on" ] || [ -z "$YT_REFRESH_TOKEN" ]; then echo "YouTube copy is off - no catch-up."; exit 0; fi
+          [ -f "$RUNNER_TEMP/engine/tools/yt_catchup.py" ] || { echo "catch-up picker missing - skipped."; exit 0; }
+          [ -f tools/feed_d.env ] && set -a && . tools/feed_d.env && set +a
+          export YT_FIRST_COMMENT="${YT_FIRST_COMMENT:-$IG_FIRST_COMMENT}"
+          f=$(python3 "$RUNNER_TEMP/engine/tools/yt_catchup.py" posts/renders --days 4 --max-attempts 3)
+          if [ -z "$f" ]; then echo "YouTube catch-up: nothing to retry."; exit 0; fi
+          echo "YouTube catch-up: retrying 1 reel"
+          git sparse-checkout add "$f" >/dev/null 2>&1
+          echo "=== $(date -u +%FT%TZ) youtube (catch-up)" >> "$f/publish_log.txt"
+          python3 "$RUNNER_TEMP/engine/tools/yt_publish.py" "$f" >> "$f/publish_log.txt" 2>&1; rc=$?
+          if [ $rc -eq 0 ]; then echo "youtube: ok"; else echo "youtube: failed again (exit $rc) - details in publish_log.txt"; fi
+          git config user.name "publisher"; git config user.email "noreply@github.com"
+          for j in yt_published.json yt_failed.json publish_log.txt; do git add -A -f -- "$f/$j" 2>/dev/null || true; done
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Record YouTube catch-up [skip ci]"
+            for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done
+          fi
+          exit 0

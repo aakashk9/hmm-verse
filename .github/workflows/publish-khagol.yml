@@ -8,11 +8,12 @@ name: Publish Khagol episode (YouTube, Instagram, Facebook)
 # Variables: C_AUTOPUBLISH = "on" (master switch for scheduled runs); optional C_YT_PRIVACY, C_CHANNEL_URL,
 # C_INSTAGRAM_URL, C_FACEBOOK_URL.
 #
-# Every 3 hours (or a repository_dispatch "khagol-release" sent right after a signoff) it looks for episodes in
+# Every 15 minutes (since 18 Dec 2026, like the other feeds; was every 3 hours), or on a repository_dispatch
+# "khagol-release" (the owner's external cron, hourly), it looks for episodes in
 # khagol-chronicles whose production/reviews/RELEASE_READY.md was added within the last 7 days, that have
 # publishing/release.json, no publishing/skip, and at least one platform step without its publishing/published/<step>.json.
-# Each scheduled attempt is counted in publishing/published/auto_attempts.json; after 3 attempts an episode waits for a
-# manual run. Steps already posted are never re-run, so a retry only redoes what failed (e.g. Instagram).
+# Each scheduled attempt is counted in publishing/published/auto_attempts.json; a failed episode is retried at most every
+# ~3 hours, and after 3 attempts it waits for a manual run. Steps already posted are never re-run, so a retry only redoes what failed (e.g. Instagram).
 # Order: tools/khagol_release.py posts documentary (YouTube) -> Short (YouTube) -> Reel (Instagram) -> Reel (Facebook).
 # Manual runs default to dry_run.
 # 18 Nov 2026 (owner): release.json may carry "post_after" (ISO time, e.g. 2026-11-19T18:30:00+05:30), set by the daily
@@ -20,7 +21,7 @@ name: Publish Khagol episode (YouTube, Instagram, Facebook)
 # regularly); a manual run with an explicit episode still posts at once. Attempts are only counted once it is due.
 on:
   schedule:
-    - cron: "4 */3 * * *"
+    - cron: "4,19,34,49 * * * *"   # every 15 min, like the other feeds (owner, 18 Dec 2026)
   repository_dispatch:
     types: [khagol-release]
   workflow_dispatch:
@@ -147,9 +148,18 @@ jobs:
                       if m.get(s) and pub + "published/" + s + ".json" not in files]
               if not todo:
                   continue
-              tries = 0
+              tries, last_try = 0, None
               if pub + "published/auto_attempts.json" in files:
-                  tries = json.loads(git("show", "HEAD:" + pub + "published/auto_attempts.json")).get("attempts", 0)
+                  att = json.loads(git("show", "HEAD:" + pub + "published/auto_attempts.json"))
+                  tries = att.get("attempts", 0)
+                  if att.get("runs"):
+                      import datetime as _d
+                      last_try = _d.datetime.fromisoformat(att["runs"][-1]["at"]).timestamp()
+              # 18 Dec 2026: runs every 15 min now, but a failed episode is still retried at most every ~3 h
+              # (3 automatic attempts spread over ~6 h, as before).
+              if last_try and now - last_try < 3 * 3600 - 600:
+                  print(f"{ep}: last automatic attempt under 3 h ago - next retry later.", file=__import__('sys').stderr)
+                  continue
               if tries >= 3:
                   print(f"{ep}: {','.join(todo)} still pending after {tries} automatic attempts - run it manually.",
                         file=__import__('sys').stderr)
